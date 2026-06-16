@@ -1,0 +1,77 @@
+import { useState } from 'react'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Switch } from '@/components/ui/switch'
+import { useSignals } from '@/hooks/useSignals'
+import { SignalCard } from './SignalCard'
+
+const PRE_ENTRY_ITEMS = [
+  'Aligned with the higher-timeframe trend',
+  'At least 2 confirmations',
+  'Stop defined',
+  'Risk ≤ 2%',
+  'R:R ≥ 1:2',
+  'Not a news window',
+  'Emotions stable',
+  'Logged in the journal',
+]
+
+export function ChecklistTab() {
+  const { signals, setSignals } = useSignals()
+  const [preEntryChecked, setPreEntryChecked] = useState<boolean[]>(() =>
+    PRE_ENTRY_ITEMS.map(() => false)
+  )
+
+  function handleToggleItem(signalId: string, itemIndex: number) {
+    setSignals((prev) =>
+      prev.map((signal) =>
+        signal.id !== signalId
+          ? signal
+          : {
+              ...signal,
+              checklistItems: signal.checklistItems.map((item, index) =>
+                index === itemIndex ? { ...item, checked: !item.checked } : item
+              ),
+            }
+      )
+    )
+  }
+
+  function handleImageUpload(signalId: string, base64: string) {
+    setSignals((prev) =>
+      prev.map((signal) => (signal.id === signalId ? { ...signal, imageBase64: base64 } : signal))
+    )
+  }
+
+  function togglePreEntry(index: number) {
+    setPreEntryChecked((prev) => prev.map((checked, i) => (i === index ? !checked : checked)))
+  }
+
+  return (
+    <div className="space-y-4 py-4">
+      {signals.map((signal) => (
+        <SignalCard
+          key={signal.id}
+          signal={signal}
+          onToggleItem={handleToggleItem}
+          onImageUpload={handleImageUpload}
+        />
+      ))}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Universal pre-entry checklist</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ul className="space-y-2">
+            {PRE_ENTRY_ITEMS.map((text, index) => (
+              <li key={text} className="flex items-center gap-2">
+                <Switch checked={preEntryChecked[index]} onCheckedChange={() => togglePreEntry(index)} />
+                <span className="text-sm">{text}</span>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
