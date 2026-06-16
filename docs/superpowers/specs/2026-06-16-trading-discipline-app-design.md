@@ -40,8 +40,8 @@ src/
 
 - `getJakartaNow()` — computes "now" explicitly in `Asia/Jakarta` via `Intl.DateTimeFormat`, independent of the device's OS timezone.
 - `isWithinTradingHours(settings, now)` — checks active days (Mon–Fri toggles) + start/end time window.
-- `getNfpWindow(now)` — first Friday of the current month, danger window = ±60min around 20:30 WIB. Computed, never stored.
-- `getActiveNewsEvent(events, now)` — manual FOMC/CPI events use the **same ±60min default window** around their stored datetime (the PRD doesn't specify a window for manual events; confirmed with user to reuse the NFP default rather than making it configurable).
+- `getNfpWindow(now)` — first Friday of the current month, danger window = ±`settings.newsWindowMinutes` (default 60) around 20:30 WIB. Computed, never stored.
+- `getActiveNewsEvent(events, now)` — manual FOMC/CPI events use that **same shared `newsWindowMinutes` setting** around their stored datetime. The PRD's data model (§6) already places `newsWindowMinutes` on `settings`, not per-event, so one shared user-editable value (exposed in Settings, next to the news events form) is the correct reading — not a separate hardcoded constant as an earlier draft of this doc assumed.
 - `getTradeStatus(now, settings, events)` — merges the above into `{ ok: boolean, reason?: string }`. Precedence when multiple guards fail at once: **news-window reason takes priority** over the trading-hours reason (news events are rarer and more time-critical, so that's the more useful thing to surface).
 
 ## 6. Components per tab
