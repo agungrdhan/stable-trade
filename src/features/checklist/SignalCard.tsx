@@ -1,6 +1,6 @@
-import { useState } from 'react'
-import type { ChangeEvent } from 'react'
-import { Loader2, Sparkles } from 'lucide-react'
+import { useState, useRef } from 'react'
+import type { ChangeEvent, DragEvent } from 'react'
+import { Loader2, Sparkles, UploadCloud } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
@@ -21,10 +21,11 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onAuto
   const [summary, setSummary] = useState<string | null>(null)
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
 
-  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    if (!file) return
+  function loadFile(file: File) {
+    if (!file.type.startsWith('image/')) return
     const reader = new FileReader()
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -35,6 +36,27 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onAuto
       }
     }
     reader.readAsDataURL(file)
+  }
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    if (file) loadFile(file)
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    setDragging(false)
+    const file = event.dataTransfer.files?.[0]
+    if (file) loadFile(file)
+  }
+
+  function handleDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    setDragging(true)
+  }
+
+  function handleDragLeave() {
+    setDragging(false)
   }
 
   async function handleAnalyze() {
@@ -63,30 +85,49 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onAuto
         <CardTitle>{signal.name}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        {signal.imageBase64 ? (
-          <img src={signal.imageBase64} alt={signal.name} className="max-h-48 w-full rounded border object-contain" />
-        ) : (
-          <p className="text-sm text-muted-foreground">No reference image yet.</p>
-        )}
-
-        <div className="flex items-center gap-2">
-          <input type="file" accept="image/*" onChange={handleFileChange} className="flex-1 text-sm" />
-          {canAnalyze && (
-            <Button size="sm" variant="outline" onClick={handleAnalyze} disabled={analyzing}>
-              {analyzing ? (
-                <>
-                  <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                  Analyzing…
-                </>
-              ) : (
-                <>
-                  <Sparkles className="mr-1 h-3 w-3" />
-                  Analyze chart
-                </>
-              )}
-            </Button>
+        {/* Drop zone */}
+        <div
+          onClick={() => inputRef.current?.click()}
+          onDrop={handleDrop}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed transition-colors ${
+            dragging
+              ? 'border-primary bg-primary/5'
+              : 'border-muted-foreground/25 hover:border-primary/50 hover:bg-muted/40'
+          } ${signal.imageBase64 ? 'p-1' : 'py-6'}`}
+        >
+          {signal.imageBase64 ? (
+            <img
+              src={signal.imageBase64}
+              alt={signal.name}
+              className="max-h-48 w-full rounded object-contain"
+            />
+          ) : (
+            <div className="flex flex-col items-center gap-1 text-muted-foreground">
+              <UploadCloud className="h-7 w-7" />
+              <p className="text-sm font-medium">Drop chart here or click to browse</p>
+              <p className="text-xs">PNG, JPG, WebP</p>
+            </div>
           )}
         </div>
+        <input ref={inputRef} type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+
+        {canAnalyze && (
+          <Button size="sm" variant="outline" onClick={handleAnalyze} disabled={analyzing} className="w-full">
+            {analyzing ? (
+              <>
+                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                Analyzing…
+              </>
+            ) : (
+              <>
+                <Sparkles className="mr-1 h-3 w-3" />
+                Analyze chart
+              </>
+            )}
+          </Button>
+        )}
 
         {error && <p className="text-sm text-destructive">{error}</p>}
 
