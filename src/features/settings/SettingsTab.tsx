@@ -1,6 +1,7 @@
 import { CapitalRiskForm } from './CapitalRiskForm'
 import { NewsEventsForm } from './NewsEventsForm'
 import { TradingHoursForm } from './TradingHoursForm'
+import { ApiKeyForm } from './ApiKeyForm'
 
 export function SettingsTab() {
   return (
@@ -8,6 +9,7 @@ export function SettingsTab() {
       <CapitalRiskForm />
       <TradingHoursForm />
       <NewsEventsForm />
+      <ApiKeyForm />
     </div>
   )
 }

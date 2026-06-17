@@ -17,6 +17,7 @@ export const settingsSchema = z.object({
   riskPercent: z.number().positive(),
   tradingHours: tradingHoursSchema,
   newsWindowMinutes: z.number().positive(),
+  apiKey: z.string().default(''),
 })
 export type Settings = z.infer<typeof settingsSchema>
 
@@ -29,6 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
     activeDays: { mon: true, tue: true, wed: true, thu: true, fri: true },
   },
   newsWindowMinutes: 60,
+  apiKey: '',
 }
 
 export const newsEventSchema = z.object({
