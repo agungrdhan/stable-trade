@@ -20,24 +20,28 @@ export async function analyzeChart(
 
   const itemsList = checklistItems.map((text, i) => `${i}. ${text}`).join('\n')
 
-  const prompt = `You are analyzing a XAUUSD trading chart. Evaluate each checklist item based on what is visible in the chart.
+  const prompt = `You are a professional XAUUSD (Gold) trading analyst reviewing a chart screenshot.
+
+Evaluate each checklist item against what is CLEARLY VISIBLE in the chart, then give specific, number-rich feedback for every unmet condition.
 
 Checklist items:
 ${itemsList}
 
-Return ONLY a valid JSON object (no markdown fences, no explanation) in this exact format:
+Return ONLY a valid JSON object (no markdown fences, no explanation):
 {
   "items": [
     { "index": 0, "met": true, "suggestion": "" },
-    { "index": 1, "met": false, "suggestion": "Brief actionable suggestion" }
+    { "index": 1, "met": false, "suggestion": "EMA 21 is currently near ~4,344 and still sloping downward. Price needs a confirmed close above 4,344 and the EMA must begin turning up before this condition is met." }
   ],
-  "summary": "One concise sentence overall assessment"
+  "summary": "Specific 1–2 sentence verdict — name the key price level or EMA value in play and the single thing the trader must wait for before entering."
 }
 
 Rules:
-- For items clearly visible and met, set "met": true and "suggestion": ""
-- For items not met or not clearly visible, set "met": false and provide a brief actionable suggestion
-- Be conservative: if you cannot confirm an item from the chart, mark it false`
+- met=true → suggestion must be exactly ""
+- met=false → suggestion must be specific: state what is wrong, quote any price/EMA level readable from the chart, and describe exactly what must change (1–2 sentences)
+- If a price level, EMA value, or key number is visible on the chart, always include it in the suggestion
+- Be conservative: if you cannot clearly confirm a condition, mark it false
+- Never give vague feedback like "not confirmed" — always tell the trader the specific number or setup they need to see`
 
   const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import type { DragEvent } from 'react'
-import { Loader2, UploadCloud, X, RefreshCw, Sparkles, Clipboard } from 'lucide-react'
+import { Loader2, UploadCloud, X, RefreshCw, Sparkles, Clipboard, RotateCcw } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
@@ -16,12 +16,13 @@ interface SignalCardProps {
   onToggleItem: (signalId: string, itemIndex: number) => void
   onImageUpload: (signalId: string, base64: string) => void
   onImageRemove: (signalId: string) => void
+  onReset: (signalId: string) => void
   onAutoCheck: (signalId: string, items: ChartAnalysisItem[]) => void
 }
 
 export function SignalCard({
   signal, apiKey, isActive,
-  onSelect, onToggleItem, onImageUpload, onImageRemove, onAutoCheck,
+  onSelect, onToggleItem, onImageUpload, onImageRemove, onReset, onAutoCheck,
 }: SignalCardProps) {
   const [analyzing, setAnalyzing] = useState(false)
   const [summary, setSummary] = useState<string | null>(null)
@@ -99,6 +100,16 @@ export function SignalCard({
     if (inputRef.current) inputRef.current.value = ''
   }
 
+  function handleReset() {
+    onReset(signal.id)
+    setSummary(null)
+    setSuggestions([])
+    setError(null)
+  }
+
+  const hasAnyState = summary !== null || suggestions.length > 0 || error !== null
+    || signal.checklistItems.some((i) => i.checked)
+
   return (
     <Card
       className={`cursor-pointer transition-all ${
@@ -107,14 +118,28 @@ export function SignalCard({
       onClick={() => onSelect(signal.id)}
     >
       <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
-          <CardTitle>{signal.name}</CardTitle>
-          {isActive && (
-            <span className="flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">
-              <Clipboard className="h-3 w-3" />
-              Paste ready
-            </span>
-          )}
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle className="flex-1">{signal.name}</CardTitle>
+          <div className="flex items-center gap-1.5">
+            {isActive && (
+              <span className="flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">
+                <Clipboard className="h-3 w-3" />
+                Paste ready
+              </span>
+            )}
+            {hasAnyState && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive"
+                onClick={(e) => { e.stopPropagation(); handleReset() }}
+                title="Reset checklist and analysis"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset
+              </Button>
+            )}
+          </div>
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
