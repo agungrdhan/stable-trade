@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import { useSignals } from '@/hooks/useSignals'
+import { useSettings } from '@/hooks/useSettings'
 import { SignalCard } from './SignalCard'
+import type { ChartAnalysisItem } from '@/lib/analyze-chart'
 
 const PRE_ENTRY_ITEMS = [
   'Aligned with the higher-timeframe trend',
@@ -17,6 +19,7 @@ const PRE_ENTRY_ITEMS = [
 
 export function ChecklistTab() {
   const { signals, setSignals } = useSignals()
+  const { settings } = useSettings()
   const [preEntryChecked, setPreEntryChecked] = useState<boolean[]>(() =>
     PRE_ENTRY_ITEMS.map(() => false)
   )
@@ -42,6 +45,21 @@ export function ChecklistTab() {
     )
   }
 
+  function handleAutoCheck(signalId: string, items: ChartAnalysisItem[]) {
+    setSignals((prev) =>
+      prev.map((signal) => {
+        if (signal.id !== signalId) return signal
+        return {
+          ...signal,
+          checklistItems: signal.checklistItems.map((item, index) => {
+            const result = items.find((r) => r.index === index)
+            return result !== undefined ? { ...item, checked: result.met } : item
+          }),
+        }
+      })
+    )
+  }
+
   function togglePreEntry(index: number) {
     setPreEntryChecked((prev) => prev.map((checked, i) => (i === index ? !checked : checked)))
   }
@@ -52,8 +70,10 @@ export function ChecklistTab() {
         <SignalCard
           key={signal.id}
           signal={signal}
+          apiKey={settings.apiKey}
           onToggleItem={handleToggleItem}
           onImageUpload={handleImageUpload}
+          onAutoCheck={handleAutoCheck}
         />
       ))}
 
