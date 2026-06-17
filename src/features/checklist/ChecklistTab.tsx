@@ -23,6 +23,7 @@ export function ChecklistTab() {
   const [preEntryChecked, setPreEntryChecked] = useState<boolean[]>(() =>
     PRE_ENTRY_ITEMS.map(() => false)
   )
+  const [activeSignalId, setActiveSignalId] = useState<string | null>(null)
 
   function handleToggleItem(signalId: string, itemIndex: number) {
     setSignals((prev) =>
@@ -77,6 +78,8 @@ export function ChecklistTab() {
           key={signal.id}
           signal={signal}
           apiKey={settings.apiKey}
+          isActive={activeSignalId === signal.id}
+          onSelect={(id) => setActiveSignalId((prev) => (prev === id ? null : id))}
           onToggleItem={handleToggleItem}
           onImageUpload={handleImageUpload}
           onImageRemove={handleImageRemove}

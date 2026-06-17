@@ -1,6 +1,6 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import type { DragEvent } from 'react'
-import { Loader2, UploadCloud, X, RefreshCw, Sparkles } from 'lucide-react'
+import { Loader2, UploadCloud, X, RefreshCw, Sparkles, Clipboard } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
@@ -11,19 +11,27 @@ import type { ChartAnalysisItem } from '@/lib/analyze-chart'
 interface SignalCardProps {
   signal: Signal
   apiKey: string
+  isActive: boolean
+  onSelect: (signalId: string) => void
   onToggleItem: (signalId: string, itemIndex: number) => void
   onImageUpload: (signalId: string, base64: string) => void
   onImageRemove: (signalId: string) => void
   onAutoCheck: (signalId: string, items: ChartAnalysisItem[]) => void
 }
 
-export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onImageRemove, onAutoCheck }: SignalCardProps) {
+export function SignalCard({
+  signal, apiKey, isActive,
+  onSelect, onToggleItem, onImageUpload, onImageRemove, onAutoCheck,
+}: SignalCardProps) {
   const [analyzing, setAnalyzing] = useState(false)
   const [summary, setSummary] = useState<string | null>(null)
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  // Keep loadFile stable in a ref so the paste listener never goes stale
+  const loadFileRef = useRef<(file: File) => void>(() => {})
 
   async function runAnalysis(imageBase64: string) {
     if (!apiKey) return
@@ -59,6 +67,23 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onImag
     reader.readAsDataURL(file)
   }
 
+  // Sync the ref every render so paste listener always calls the latest version
+  loadFileRef.current = loadFile
+
+  // Paste listener — only active when this card is selected
+  useEffect(() => {
+    if (!isActive) return
+    function handlePaste(e: ClipboardEvent) {
+      const items = [...(e.clipboardData?.items ?? [])]
+      const imageItem = items.find((item) => item.type.startsWith('image/'))
+      if (!imageItem) return
+      const file = imageItem.getAsFile()
+      if (file) loadFileRef.current(file)
+    }
+    document.addEventListener('paste', handlePaste)
+    return () => document.removeEventListener('paste', handlePaste)
+  }, [isActive])
+
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
     setDragging(false)
@@ -75,9 +100,22 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onImag
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{signal.name}</CardTitle>
+    <Card
+      className={`cursor-pointer transition-all ${
+        isActive ? 'ring-2 ring-primary shadow-md' : 'hover:ring-1 hover:ring-muted-foreground/30'
+      }`}
+      onClick={() => onSelect(signal.id)}
+    >
+      <CardHeader className="pb-2">
+        <div className="flex items-center justify-between">
+          <CardTitle>{signal.name}</CardTitle>
+          {isActive && (
+            <span className="flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">
+              <Clipboard className="h-3 w-3" />
+              Paste ready
+            </span>
+          )}
+        </div>
       </CardHeader>
       <CardContent className="space-y-3">
         {signal.imageBase64 ? (
@@ -87,14 +125,13 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onImag
               alt={signal.name}
               className="max-h-56 w-full rounded-lg border object-contain"
             />
-            {/* overlay controls */}
             <div className="absolute right-2 top-2 flex gap-1">
               {apiKey && (
                 <Button
                   size="icon"
                   variant="secondary"
                   className="h-7 w-7 opacity-80 hover:opacity-100"
-                  onClick={() => runAnalysis(signal.imageBase64!)}
+                  onClick={(e) => { e.stopPropagation(); runAnalysis(signal.imageBase64!) }}
                   disabled={analyzing}
                   title="Re-analyze"
                 >
@@ -105,13 +142,12 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onImag
                 size="icon"
                 variant="secondary"
                 className="h-7 w-7 opacity-80 hover:opacity-100"
-                onClick={handleRemove}
+                onClick={(e) => { e.stopPropagation(); handleRemove() }}
                 title="Remove image"
               >
                 <X className="h-3.5 w-3.5" />
               </Button>
             </div>
-            {/* analyzing overlay */}
             {analyzing && (
               <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/40">
                 <div className="flex items-center gap-2 rounded-md bg-black/70 px-3 py-2 text-sm text-white">
@@ -123,18 +159,22 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onImag
           </div>
         ) : (
           <div
-            onClick={() => inputRef.current?.click()}
+            onClick={(e) => { e.stopPropagation(); inputRef.current?.click() }}
             onDrop={handleDrop}
             onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
             onDragLeave={() => setDragging(false)}
             className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed py-8 transition-colors ${
               dragging
                 ? 'border-primary bg-primary/5'
-                : 'border-muted-foreground/25 hover:border-primary/50 hover:bg-muted/40'
+                : isActive
+                  ? 'border-primary/50 bg-primary/5'
+                  : 'border-muted-foreground/25 hover:border-primary/50 hover:bg-muted/40'
             }`}
           >
             <UploadCloud className="mb-2 h-8 w-8 text-muted-foreground" />
-            <p className="text-sm font-medium text-muted-foreground">Drop chart here or click to browse</p>
+            <p className="text-sm font-medium text-muted-foreground">
+              {isActive ? 'Drop, click, or Paste (⌘V / Ctrl+V)' : 'Drop chart here or click to browse'}
+            </p>
             <p className="mt-0.5 text-xs text-muted-foreground/60">PNG, JPG, WebP</p>
             {!apiKey && (
               <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
@@ -152,9 +192,13 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onImag
           className="hidden"
         />
 
-        {/* fallback analyze button — shown when image present, key set, not yet analyzed */}
         {apiKey && signal.imageBase64 && !analyzing && !summary && !error && (
-          <Button size="sm" variant="outline" onClick={() => runAnalysis(signal.imageBase64!)} className="w-full">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={(e) => { e.stopPropagation(); runAnalysis(signal.imageBase64!) }}
+            className="w-full"
+          >
             <Sparkles className="mr-1 h-3 w-3" />
             Analyze chart
           </Button>
@@ -186,7 +230,7 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onImag
           </div>
         )}
 
-        <ul className="space-y-2">
+        <ul className="space-y-2" onClick={(e) => e.stopPropagation()}>
           {signal.checklistItems.map((item, index) => (
             <li key={index} className="flex items-center gap-2">
               <Switch checked={item.checked} onCheckedChange={() => onToggleItem(signal.id, index)} />
