@@ -45,6 +45,12 @@ export function ChecklistTab() {
     )
   }
 
+  function handleImageRemove(signalId: string) {
+    setSignals((prev) =>
+      prev.map((signal) => (signal.id === signalId ? { ...signal, imageBase64: null } : signal))
+    )
+  }
+
   function handleAutoCheck(signalId: string, items: ChartAnalysisItem[]) {
     setSignals((prev) =>
       prev.map((signal) => {
@@ -73,6 +79,7 @@ export function ChecklistTab() {
           apiKey={settings.apiKey}
           onToggleItem={handleToggleItem}
           onImageUpload={handleImageUpload}
+          onImageRemove={handleImageRemove}
           onAutoCheck={handleAutoCheck}
         />
       ))}

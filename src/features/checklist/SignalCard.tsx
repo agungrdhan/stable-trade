@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react'
-import type { ChangeEvent, DragEvent } from 'react'
-import { Loader2, Sparkles, UploadCloud } from 'lucide-react'
+import type { DragEvent } from 'react'
+import { Loader2, UploadCloud, X, RefreshCw, Sparkles } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
@@ -13,10 +13,11 @@ interface SignalCardProps {
   apiKey: string
   onToggleItem: (signalId: string, itemIndex: number) => void
   onImageUpload: (signalId: string, base64: string) => void
+  onImageRemove: (signalId: string) => void
   onAutoCheck: (signalId: string, items: ChartAnalysisItem[]) => void
 }
 
-export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onAutoCheck }: SignalCardProps) {
+export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onImageRemove, onAutoCheck }: SignalCardProps) {
   const [analyzing, setAnalyzing] = useState(false)
   const [summary, setSummary] = useState<string | null>(null)
   const [suggestions, setSuggestions] = useState<string[]>([])
@@ -24,49 +25,14 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onAuto
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  function loadFile(file: File) {
-    if (!file.type.startsWith('image/')) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onImageUpload(signal.id, reader.result)
-        setSummary(null)
-        setSuggestions([])
-        setError(null)
-      }
-    }
-    reader.readAsDataURL(file)
-  }
-
-  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    if (file) loadFile(file)
-  }
-
-  function handleDrop(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault()
-    setDragging(false)
-    const file = event.dataTransfer.files?.[0]
-    if (file) loadFile(file)
-  }
-
-  function handleDragOver(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault()
-    setDragging(true)
-  }
-
-  function handleDragLeave() {
-    setDragging(false)
-  }
-
-  async function handleAnalyze() {
-    if (!signal.imageBase64 || !apiKey) return
+  async function runAnalysis(imageBase64: string) {
+    if (!apiKey) return
     setAnalyzing(true)
     setError(null)
     setSummary(null)
     setSuggestions([])
     try {
-      const result = await analyzeChart(apiKey, signal.imageBase64, signal.checklistItems.map((i) => i.text))
+      const result = await analyzeChart(apiKey, imageBase64, signal.checklistItems.map((i) => i.text))
       onAutoCheck(signal.id, result.items)
       setSummary(result.summary)
       setSuggestions(result.items.filter((r) => !r.met && r.suggestion).map((r) => r.suggestion))
@@ -77,7 +43,36 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onAuto
     }
   }
 
-  const canAnalyze = !!signal.imageBase64 && !!apiKey
+  function loadFile(file: File) {
+    if (!file.type.startsWith('image/')) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        const base64 = reader.result
+        onImageUpload(signal.id, base64)
+        setSummary(null)
+        setSuggestions([])
+        setError(null)
+        if (apiKey) runAnalysis(base64)
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    setDragging(false)
+    const file = event.dataTransfer.files?.[0]
+    if (file) loadFile(file)
+  }
+
+  function handleRemove() {
+    onImageRemove(signal.id)
+    setSummary(null)
+    setSuggestions([])
+    setError(null)
+    if (inputRef.current) inputRef.current.value = ''
+  }
 
   return (
     <Card>
@@ -85,48 +80,90 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onAuto
         <CardTitle>{signal.name}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        {/* Drop zone */}
-        <div
-          onClick={() => inputRef.current?.click()}
-          onDrop={handleDrop}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed transition-colors ${
-            dragging
-              ? 'border-primary bg-primary/5'
-              : 'border-muted-foreground/25 hover:border-primary/50 hover:bg-muted/40'
-          } ${signal.imageBase64 ? 'p-1' : 'py-6'}`}
-        >
-          {signal.imageBase64 ? (
+        {signal.imageBase64 ? (
+          <div className="relative">
             <img
               src={signal.imageBase64}
               alt={signal.name}
-              className="max-h-48 w-full rounded object-contain"
+              className="max-h-56 w-full rounded-lg border object-contain"
             />
-          ) : (
-            <div className="flex flex-col items-center gap-1 text-muted-foreground">
-              <UploadCloud className="h-7 w-7" />
-              <p className="text-sm font-medium">Drop chart here or click to browse</p>
-              <p className="text-xs">PNG, JPG, WebP</p>
+            {/* overlay controls */}
+            <div className="absolute right-2 top-2 flex gap-1">
+              {apiKey && (
+                <Button
+                  size="icon"
+                  variant="secondary"
+                  className="h-7 w-7 opacity-80 hover:opacity-100"
+                  onClick={() => runAnalysis(signal.imageBase64!)}
+                  disabled={analyzing}
+                  title="Re-analyze"
+                >
+                  {analyzing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                </Button>
+              )}
+              <Button
+                size="icon"
+                variant="secondary"
+                className="h-7 w-7 opacity-80 hover:opacity-100"
+                onClick={handleRemove}
+                title="Remove image"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
             </div>
-          )}
-        </div>
-        <input ref={inputRef} type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
-
-        {canAnalyze && (
-          <Button size="sm" variant="outline" onClick={handleAnalyze} disabled={analyzing} className="w-full">
-            {analyzing ? (
-              <>
-                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                Analyzing…
-              </>
-            ) : (
-              <>
-                <Sparkles className="mr-1 h-3 w-3" />
-                Analyze chart
-              </>
+            {/* analyzing overlay */}
+            {analyzing && (
+              <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/40">
+                <div className="flex items-center gap-2 rounded-md bg-black/70 px-3 py-2 text-sm text-white">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Analyzing chart…
+                </div>
+              </div>
             )}
+          </div>
+        ) : (
+          <div
+            onClick={() => inputRef.current?.click()}
+            onDrop={handleDrop}
+            onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
+            onDragLeave={() => setDragging(false)}
+            className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed py-8 transition-colors ${
+              dragging
+                ? 'border-primary bg-primary/5'
+                : 'border-muted-foreground/25 hover:border-primary/50 hover:bg-muted/40'
+            }`}
+          >
+            <UploadCloud className="mb-2 h-8 w-8 text-muted-foreground" />
+            <p className="text-sm font-medium text-muted-foreground">Drop chart here or click to browse</p>
+            <p className="mt-0.5 text-xs text-muted-foreground/60">PNG, JPG, WebP</p>
+            {!apiKey && (
+              <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+                Add your API key in Settings to enable auto-analysis
+              </p>
+            )}
+          </div>
+        )}
+
+        <input
+          ref={inputRef}
+          type="file"
+          accept="image/*"
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) loadFile(f) }}
+          className="hidden"
+        />
+
+        {/* fallback analyze button — shown when image present, key set, not yet analyzed */}
+        {apiKey && signal.imageBase64 && !analyzing && !summary && !error && (
+          <Button size="sm" variant="outline" onClick={() => runAnalysis(signal.imageBase64!)} className="w-full">
+            <Sparkles className="mr-1 h-3 w-3" />
+            Analyze chart
           </Button>
+        )}
+
+        {!apiKey && signal.imageBase64 && (
+          <p className="text-xs text-amber-600 dark:text-amber-400">
+            Add your API key in Settings to analyze this chart.
+          </p>
         )}
 
         {error && <p className="text-sm text-destructive">{error}</p>}
@@ -143,9 +180,7 @@ export function SignalCard({ signal, apiKey, onToggleItem, onImageUpload, onAuto
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Suggestions</p>
             <ul className="space-y-1">
               {suggestions.map((s, i) => (
-                <li key={i} className="text-sm text-amber-600 dark:text-amber-400">
-                  • {s}
-                </li>
+                <li key={i} className="text-sm text-amber-600 dark:text-amber-400">• {s}</li>
               ))}
             </ul>
           </div>
