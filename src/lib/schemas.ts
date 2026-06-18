@@ -57,6 +57,29 @@ export const signalSchema = z.object({
 export type Signal = z.infer<typeof signalSchema>
 export const signalsSchema = z.array(signalSchema)
 
+export const backtestEntrySchema = z.object({
+  id: z.string(),
+  direction: z.enum(['Long', 'Short']),
+  entry: z.number(),
+  stop: z.number(),
+  target: z.number(),
+  lot: z.number(),
+  result: z.enum(['Win', 'Loss', 'BE']),
+  pnl: z.number(),
+  notes: z.string(),
+})
+export type BacktestEntry = z.infer<typeof backtestEntrySchema>
+
+export const backtestSessionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  startingCapital: z.number(),
+  createdAt: z.string(),
+  trades: z.array(backtestEntrySchema),
+})
+export type BacktestSession = z.infer<typeof backtestSessionSchema>
+export const backtestSessionsSchema = z.array(backtestSessionSchema)
+
 export const tradeSchema = z.object({
   id: z.string(),
   datetime: z.string(),
