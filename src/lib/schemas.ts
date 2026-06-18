@@ -74,6 +74,7 @@ export const backtestSessionSchema = z.object({
   id: z.string(),
   name: z.string(),
   startingCapital: z.number(),
+  leverage: z.number().default(100),
   createdAt: z.string(),
   trades: z.array(backtestEntrySchema),
 })

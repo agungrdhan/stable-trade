@@ -11,8 +11,18 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '
 import { useBacktestSessions } from '@/hooks/useBacktestSessions'
 import type { BacktestEntry, BacktestSession } from '@/lib/schemas'
 
-// ─── P&L calculation (same pip model as calculator.ts) ────────────────────────
+// ─── P&L + margin calculation (same pip model as calculator.ts) ───────────────
 const PIP_VALUE_PER_LOT = 10
+// XAUUSD: 1 standard lot = 100 oz; margin = (entry × lot × 100) / leverage
+const XAUUSD_CONTRACT_SIZE = 100
+
+const LEVERAGE_OPTIONS = [
+  { value: 1,   label: '1:1 — No leverage' },
+  { value: 10,  label: '1:10' },
+  { value: 20,  label: '1:20 — EU retail cap' },
+  { value: 50,  label: '1:50' },
+  { value: 100, label: '1:100 — Max recommended' },
+]
 
 function calcPnl(
   _direction: 'Long' | 'Short',
@@ -30,8 +40,12 @@ function calcPnl(
   return Math.round(sign * pips * lot * PIP_VALUE_PER_LOT * 100) / 100
 }
 
+function calcMargin(entry: number, lot: number, leverage: number): number {
+  return (entry * lot * XAUUSD_CONTRACT_SIZE) / leverage
+}
+
 // ─── Stats ─────────────────────────────────────────────────────────────────────
-function computeStats(trades: BacktestEntry[], startingCapital: number) {
+function computeStats(trades: BacktestEntry[], startingCapital: number, leverage: number) {
   const wins = trades.filter((t) => t.result === 'Win').length
   const losses = trades.filter((t) => t.result === 'Loss').length
   const winRate = trades.length > 0 ? (wins / trades.length) * 100 : 0
@@ -53,7 +67,12 @@ function computeStats(trades: BacktestEntry[], startingCapital: number) {
   const bestTrade = trades.length > 0 ? Math.max(...trades.map((t) => t.pnl)) : 0
   const worstTrade = trades.length > 0 ? Math.min(...trades.map((t) => t.pnl)) : 0
 
-  return { wins, losses, winRate, totalPnl, currentEquity: equity, ath, maxDrawdown, grossProfit, grossLoss, profitFactor, bestTrade, worstTrade }
+  const margins = trades.map((t) => calcMargin(t.entry, t.lot, leverage))
+  const avgMargin = margins.length > 0 ? margins.reduce((s, m) => s + m, 0) / margins.length : 0
+  const maxMargin = margins.length > 0 ? Math.max(...margins) : 0
+  const marginCallRisk = maxMargin > startingCapital
+
+  return { wins, losses, winRate, totalPnl, currentEquity: equity, ath, maxDrawdown, grossProfit, grossLoss, profitFactor, bestTrade, worstTrade, avgMargin, maxMargin, marginCallRisk }
 }
 
 // ─── Trade form schema ─────────────────────────────────────────────────────────
@@ -72,6 +91,7 @@ type EntryFormValues = z.infer<typeof entrySchema>
 const sessionSchema = z.object({
   name: z.string().min(1),
   startingCapital: z.coerce.number().positive(),
+  leverage: z.coerce.number().positive(),
 })
 type SessionFormValues = z.infer<typeof sessionSchema>
 
@@ -98,7 +118,7 @@ export function BacktestPanel() {
   // Session creation
   const sessionForm = useForm<SessionFormValues>({
     resolver: zodResolver(sessionSchema) as never,
-    defaultValues: { name: '', startingCapital: 500 },
+    defaultValues: { name: '', startingCapital: 500, leverage: 100 },
   })
 
   function createSession(values: SessionFormValues) {
@@ -106,6 +126,7 @@ export function BacktestPanel() {
       id: crypto.randomUUID(),
       name: values.name,
       startingCapital: values.startingCapital,
+      leverage: values.leverage,
       createdAt: new Date().toISOString(),
       trades: [],
     }
@@ -145,7 +166,7 @@ export function BacktestPanel() {
     )
   }
 
-  const stats = activeSession ? computeStats(activeSession.trades, activeSession.startingCapital) : null
+  const stats = activeSession ? computeStats(activeSession.trades, activeSession.startingCapital, activeSession.leverage) : null
 
   return (
     <div className="space-y-4">
@@ -199,6 +220,20 @@ export function BacktestPanel() {
                     <FormMessage />
                   </FormItem>
                 )} />
+                <FormField control={sessionForm.control} name="leverage" render={({ field }) => (
+                  <FormItem className="w-48">
+                    <FormLabel>Leverage</FormLabel>
+                    <Select onValueChange={field.onChange} value={String(field.value)}>
+                      <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
+                      <SelectContent>
+                        {LEVERAGE_OPTIONS.map((o) => (
+                          <SelectItem key={o.value} value={String(o.value)}>{o.label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )} />
                 <div className="flex items-end gap-2">
                   <Button type="submit">Create</Button>
                   <Button type="button" variant="ghost" onClick={() => setShowNewSession(false)}>Cancel</Button>
@@ -220,12 +255,17 @@ export function BacktestPanel() {
           {/* Stats grid */}
           <Card>
             <CardHeader>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between flex-wrap gap-1">
                 <CardTitle className="text-base">{activeSession.name}</CardTitle>
                 <span className="text-xs text-muted-foreground">
-                  Starting capital: ${activeSession.startingCapital.toFixed(2)}
+                  Capital: ${activeSession.startingCapital.toFixed(2)} · Leverage 1:{activeSession.leverage}
                 </span>
               </div>
+              {stats.marginCallRisk && (
+                <p className="mt-1 rounded-md bg-red-50 px-3 py-1.5 text-xs text-red-600 dark:bg-red-950 dark:text-red-400">
+                  ⚠ One or more trades required more margin than your starting capital — margin call would occur at this leverage.
+                </p>
+              )}
             </CardHeader>
             <CardContent className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <StatCard label="Trades" value={String(activeSession.trades.length)} sub={`${stats.wins}W · ${stats.losses}L`} />
@@ -262,6 +302,14 @@ export function BacktestPanel() {
                   value={stats.profitFactor.toFixed(2)}
                   sub="Gross profit ÷ gross loss"
                   positive={stats.profitFactor >= 1}
+                />
+              )}
+              {stats.avgMargin > 0 && (
+                <StatCard
+                  label="Avg margin/trade"
+                  value={`$${stats.avgMargin.toFixed(0)}`}
+                  sub={`Max $${stats.maxMargin.toFixed(0)} · 1:${activeSession.leverage}`}
+                  positive={stats.maxMargin <= activeSession.startingCapital}
                 />
               )}
             </CardContent>
@@ -348,6 +396,7 @@ export function BacktestPanel() {
                 <div className="divide-y">
                   {[...activeSession.trades].reverse().map((t) => {
                     const rr = Math.abs(t.target - t.entry) / (Math.abs(t.stop - t.entry) || 1)
+                    const margin = calcMargin(t.entry, t.lot, activeSession.leverage)
                     return (
                       <div key={t.id} className="flex items-start justify-between gap-2 px-4 py-3">
                         <div className="flex items-center gap-2">
@@ -366,6 +415,7 @@ export function BacktestPanel() {
                               {t.entry} → SL {t.stop} / TP {t.target}
                             </span>
                             <span className="ml-2 text-xs text-muted-foreground">R:R 1:{rr.toFixed(2)}</span>
+                            <span className="ml-2 text-xs text-muted-foreground">· Lot {t.lot} · ~${margin.toFixed(0)} margin</span>
                             {t.notes && <p className="mt-0.5 text-xs text-muted-foreground">{t.notes}</p>}
                           </div>
                         </div>
