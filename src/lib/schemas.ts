@@ -73,6 +73,8 @@ export type BacktestEntry = z.infer<typeof backtestEntrySchema>
 export const backtestSessionSchema = z.object({
   id: z.string(),
   name: z.string(),
+  pair: z.enum(['XAUUSD', 'BTCUSD']).default('XAUUSD'),
+  timeframe: z.string().default('H1'),
   startingCapital: z.number(),
   leverage: z.number().default(100),
   createdAt: z.string(),
