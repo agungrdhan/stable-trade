@@ -205,36 +205,38 @@ export function BacktestPanel() {
           <CardHeader><CardTitle className="text-base">New strategy session</CardTitle></CardHeader>
           <CardContent>
             <Form {...sessionForm}>
-              <form onSubmit={sessionForm.handleSubmit(createSession)} className="flex flex-wrap gap-3">
-                <FormField control={sessionForm.control} name="name" render={({ field }) => (
-                  <FormItem className="flex-1 min-w-[160px]">
-                    <FormLabel>Strategy name</FormLabel>
-                    <FormControl><Input placeholder="e.g. EMA Pullback" {...field} /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                <FormField control={sessionForm.control} name="startingCapital" render={({ field }) => (
-                  <FormItem className="w-36">
-                    <FormLabel>Starting capital ($)</FormLabel>
-                    <FormControl><Input type="number" {...field} /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                <FormField control={sessionForm.control} name="leverage" render={({ field }) => (
-                  <FormItem className="w-48">
-                    <FormLabel>Leverage</FormLabel>
-                    <Select onValueChange={field.onChange} value={String(field.value)}>
-                      <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
-                      <SelectContent>
-                        {LEVERAGE_OPTIONS.map((o) => (
-                          <SelectItem key={o.value} value={String(o.value)}>{o.label}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                <div className="flex items-end gap-2">
+              <form onSubmit={sessionForm.handleSubmit(createSession)} className="space-y-3">
+                <div className="flex flex-wrap gap-3">
+                  <FormField control={sessionForm.control} name="name" render={({ field }) => (
+                    <FormItem className="flex-1 min-w-[160px]">
+                      <FormLabel>Strategy name</FormLabel>
+                      <FormControl><Input placeholder="e.g. EMA Pullback" {...field} /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                  <FormField control={sessionForm.control} name="startingCapital" render={({ field }) => (
+                    <FormItem className="w-36">
+                      <FormLabel>Starting capital ($)</FormLabel>
+                      <FormControl><Input type="number" {...field} /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                  <FormField control={sessionForm.control} name="leverage" render={({ field }) => (
+                    <FormItem className="w-48">
+                      <FormLabel>Leverage</FormLabel>
+                      <Select onValueChange={field.onChange} value={String(field.value)}>
+                        <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>
+                          {LEVERAGE_OPTIONS.map((o) => (
+                            <SelectItem key={o.value} value={String(o.value)}>{o.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                </div>
+                <div className="flex gap-2">
                   <Button type="submit">Create</Button>
                   <Button type="button" variant="ghost" onClick={() => setShowNewSession(false)}>Cancel</Button>
                 </div>
