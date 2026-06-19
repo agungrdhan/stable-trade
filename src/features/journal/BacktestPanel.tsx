@@ -7,6 +7,7 @@ import { PlusCircle, Trash2, Pencil, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { useBacktestSessions } from '@/hooks/useBacktestSessions'
@@ -90,13 +91,31 @@ const sessionSchema = z.object({
 })
 type SessionFormValues = z.infer<typeof sessionSchema>
 
+// Handles locale-specific number entry: strips commas used as thousands separators
+// e.g. "70,996" → 70996; "0,001" → 0.001 (detects by number of digits after comma)
+function parseLocaleNum(v: unknown): number {
+  if (typeof v === 'number') return v
+  const s = String(v).trim()
+  const commaIdx = s.indexOf(',')
+  if (commaIdx !== -1) {
+    const afterComma = s.slice(commaIdx + 1)
+    // Comma followed by exactly 3 digits = thousands separator → strip it
+    if (/^\d{3}$/.test(afterComma)) return parseFloat(s.replace(',', ''))
+    // Otherwise treat comma as decimal separator
+    return parseFloat(s.replace(',', '.'))
+  }
+  return parseFloat(s)
+}
+const coerceNum = z.preprocess(parseLocaleNum, z.number().positive())
+
 const entrySchema = z.object({
   direction: z.enum(['Long', 'Short']),
-  entry: z.coerce.number().positive(),
-  stop: z.coerce.number().positive(),
-  target: z.coerce.number().positive(),
-  lot: z.coerce.number().positive(),
+  entry: coerceNum,
+  stop: coerceNum,
+  target: coerceNum,
+  lot: coerceNum,
   result: z.enum(['Win', 'Loss', 'BE']),
+  h4Structure: z.string(),
   notes: z.string(),
 })
 type EntryFormValues = z.infer<typeof entrySchema>
@@ -195,14 +214,14 @@ export function BacktestPanel() {
   })
   const entryForm = useForm<EntryFormValues>({
     resolver: zodResolver(entrySchema) as never,
-    defaultValues: { direction: 'Long', entry: 0, stop: 0, target: 0, lot: pairConfig.lotDefault, result: 'Win', notes: '' },
+    defaultValues: { direction: 'Long', entry: 0, stop: 0, target: 0, lot: pairConfig.lotDefault, result: 'Win', h4Structure: '', notes: '' },
   })
 
   // Reset entry form defaults when switching sessions (pair may differ)
   useEffect(() => {
     if (editingTradeId) return
     const cfg = PAIR_CONFIG[(sessions.find((s) => s.id === activeId)?.pair ?? 'XAUUSD') as Pair]
-    entryForm.reset({ direction: 'Long', entry: 0, stop: 0, target: 0, lot: cfg.lotDefault, result: 'Win', notes: '' })
+    entryForm.reset({ direction: 'Long', entry: 0, stop: 0, target: 0, lot: cfg.lotDefault, result: 'Win', h4Structure: '', notes: '' })
   }, [activeId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Session CRUD ──
@@ -256,7 +275,7 @@ export function BacktestPanel() {
     if (!activeSession) return
     const sessionPair = activeSession.pair as Pair
     const pnl = calcPnl(values.entry, values.stop, values.target, values.lot, values.result, sessionPair)
-    const resetValues = { direction: 'Long' as const, entry: 0, stop: 0, target: 0, lot: PAIR_CONFIG[sessionPair].lotDefault, result: 'Win' as const, notes: '' }
+    const resetValues = { direction: 'Long' as const, entry: 0, stop: 0, target: 0, lot: PAIR_CONFIG[sessionPair].lotDefault, result: 'Win' as const, h4Structure: '', notes: '' }
 
     if (editingTradeId) {
       setSessions((prev) =>
@@ -278,12 +297,12 @@ export function BacktestPanel() {
 
   function startEditTrade(trade: BacktestEntry) {
     setEditingTradeId(trade.id)
-    entryForm.reset({ direction: trade.direction, entry: trade.entry, stop: trade.stop, target: trade.target, lot: trade.lot, result: trade.result, notes: trade.notes })
+    entryForm.reset({ direction: trade.direction, entry: trade.entry, stop: trade.stop, target: trade.target, lot: trade.lot, result: trade.result, h4Structure: trade.h4Structure ?? '', notes: trade.notes })
   }
 
   function cancelEditTrade() {
     setEditingTradeId(null)
-    entryForm.reset({ direction: 'Long', entry: 0, stop: 0, target: 0, lot: pairConfig.lotDefault, result: 'Win', notes: '' })
+    entryForm.reset({ direction: 'Long', entry: 0, stop: 0, target: 0, lot: pairConfig.lotDefault, result: 'Win', h4Structure: '', notes: '' })
   }
 
   function deleteTrade(tradeId: string) {
@@ -296,6 +315,19 @@ export function BacktestPanel() {
 
   const stats = activeSession
     ? computeStats(activeSession.trades, activeSession.startingCapital, activeSession.leverage, pair)
+    : null
+
+  // Live P&L preview
+  const wEntry = entryForm.watch('entry')
+  const wStop  = entryForm.watch('stop')
+  const wTarget = entryForm.watch('target')
+  const wLot   = entryForm.watch('lot')
+  const wResult = entryForm.watch('result')
+  const previewPnl = (wEntry > 0 && wStop > 0 && wTarget > 0 && wLot > 0)
+    ? calcPnl(wEntry, wStop, wTarget, wLot, wResult, pair)
+    : null
+  const previewRR = (wEntry > 0 && wStop > 0 && wTarget > 0)
+    ? (() => { const risk = Math.abs(wStop - wEntry); return risk > 0 ? Math.abs(wTarget - wEntry) / risk : null })()
     : null
 
   return (
@@ -504,12 +536,40 @@ export function BacktestPanel() {
                       </FormItem>
                     )} />
                   </div>
+                  <FormField control={entryForm.control} name="h4Structure" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>H4 Trend &amp; Structure</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value}>
+                        <FormControl><SelectTrigger><SelectValue placeholder="Not set" /></SelectTrigger></FormControl>
+                        <SelectContent>
+                          <SelectItem value="none">— Not set —</SelectItem>
+                          <SelectItem value="Bullish">Bullish</SelectItem>
+                          <SelectItem value="Bearish">Bearish</SelectItem>
+                          <SelectItem value="Sideways">Sideways</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FormItem>
+                  )} />
                   <FormField control={entryForm.control} name="notes" render={({ field }) => (
                     <FormItem>
                       <FormLabel>Notes (optional)</FormLabel>
-                      <FormControl><Input placeholder="Why did this setup qualify?" {...field} /></FormControl>
+                      <FormControl>
+                        <Textarea placeholder="Why did this setup qualify? What did you observe?" className="min-h-[80px] resize-none" {...field} />
+                      </FormControl>
                     </FormItem>
                   )} />
+                  {(previewPnl !== null || previewRR !== null) && (
+                    <div className="flex items-center gap-4 rounded-md border px-3 py-2 text-sm bg-muted/30">
+                      {previewRR !== null && (
+                        <span className="text-muted-foreground">R:R 1:{previewRR.toFixed(2)}</span>
+                      )}
+                      {previewPnl !== null && (
+                        <span className={`font-semibold ${previewPnl >= 0 ? 'text-green-600' : 'text-red-500'}`}>
+                          Est. P&amp;L {previewPnl >= 0 ? '+' : ''}${previewPnl.toFixed(2)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <Button type="submit" className="w-full">
                     {editingTradeId ? 'Save changes' : 'Add trade'}
                   </Button>
@@ -547,6 +607,13 @@ export function BacktestPanel() {
                             </span>
                             <span className="ml-2 text-xs text-muted-foreground">R:R 1:{rr.toFixed(2)}</span>
                             <span className="ml-2 text-xs text-muted-foreground">· Lot {t.lot} · ~${margin.toFixed(0)} margin</span>
+                            {t.h4Structure && t.h4Structure !== 'none' && (
+                              <span className={`ml-2 rounded px-1.5 py-0.5 text-xs font-medium ${
+                                t.h4Structure === 'Bullish' ? 'bg-green-100 text-green-700' :
+                                t.h4Structure === 'Bearish' ? 'bg-red-100 text-red-600' :
+                                'bg-yellow-100 text-yellow-700'
+                              }`}>H4 {t.h4Structure}</span>
+                            )}
                             {t.notes && <p className="mt-0.5 text-xs text-muted-foreground">{t.notes}</p>}
                           </div>
                         </div>

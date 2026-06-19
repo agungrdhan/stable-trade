@@ -66,6 +66,7 @@ export const backtestEntrySchema = z.object({
   lot: z.number(),
   result: z.enum(['Win', 'Loss', 'BE']),
   pnl: z.number(),
+  h4Structure: z.string().default(''),
   notes: z.string(),
 })
 export type BacktestEntry = z.infer<typeof backtestEntrySchema>
