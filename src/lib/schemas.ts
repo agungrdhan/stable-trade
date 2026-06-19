@@ -68,6 +68,8 @@ export const backtestEntrySchema = z.object({
   pnl: z.number(),
   h4Structure: z.string().default(''),
   notes: z.string(),
+  imageBase64: z.string().nullable().default(null),
+  candleAnalysis: z.string().default(''),
 })
 export type BacktestEntry = z.infer<typeof backtestEntrySchema>
 

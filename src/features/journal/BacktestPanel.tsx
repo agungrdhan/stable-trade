@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import type { Control } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { PlusCircle, Trash2, Pencil, X } from 'lucide-react'
+import { PlusCircle, Trash2, Pencil, X, ImagePlus, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -11,6 +11,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { useBacktestSessions } from '@/hooks/useBacktestSessions'
+import { useSettings } from '@/hooks/useSettings'
+import { analyzeCandle } from '@/lib/analyze-chart'
 import type { BacktestEntry, BacktestSession } from '@/lib/schemas'
 
 // ─── Pair & timeframe config ───────────────────────────────────────────────────
@@ -31,8 +33,6 @@ const LEVERAGE_OPTIONS = [
 ]
 
 // ─── P&L + margin ──────────────────────────────────────────────────────────────
-// XAUUSD: 1 lot = 100 oz  → pnl = distance × lot × 100
-// BTCUSD: 1 lot = 1 BTC   → pnl = distance × lot × 1
 function calcPnl(
   entry: number, stop: number, target: number,
   lot: number, result: 'Win' | 'Loss' | 'BE', pair: Pair,
@@ -91,17 +91,13 @@ const sessionSchema = z.object({
 })
 type SessionFormValues = z.infer<typeof sessionSchema>
 
-// Handles locale-specific number entry: strips commas used as thousands separators
-// e.g. "70,996" → 70996; "0,001" → 0.001 (detects by number of digits after comma)
 function parseLocaleNum(v: unknown): number {
   if (typeof v === 'number') return v
   const s = String(v).trim()
   const commaIdx = s.indexOf(',')
   if (commaIdx !== -1) {
     const afterComma = s.slice(commaIdx + 1)
-    // Comma followed by exactly 3 digits = thousands separator → strip it
     if (/^\d{3}$/.test(afterComma)) return parseFloat(s.replace(',', ''))
-    // Otherwise treat comma as decimal separator
     return parseFloat(s.replace(',', '.'))
   }
   return parseFloat(s)
@@ -194,10 +190,19 @@ const SESSION_DEFAULTS: SessionFormValues = { name: '', pair: 'XAUUSD', timefram
 
 export function BacktestPanel() {
   const { sessions, setSessions } = useBacktestSessions()
+  const { settings } = useSettings()
   const [activeId, setActiveId] = useState<string | null>(() => sessions[0]?.id ?? null)
   const [showNewSession, setShowNewSession] = useState(false)
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null)
   const [editingTradeId, setEditingTradeId] = useState<string | null>(null)
+
+  // Image drop zone state
+  const [formImage, setFormImage] = useState<string | null>(null)
+  const [formAnalysis, setFormAnalysis] = useState('')
+  const [isAnalyzing, setIsAnalyzing] = useState(false)
+  const [isDragOver, setIsDragOver] = useState(false)
+
+  const loadFileRef = useRef<((file: File) => void) | null>(null)
 
   const activeSession = sessions.find((s) => s.id === activeId) ?? null
   const pair: Pair = (activeSession?.pair ?? 'XAUUSD') as Pair
@@ -217,12 +222,58 @@ export function BacktestPanel() {
     defaultValues: { direction: 'Long', entry: 0, stop: 0, target: 0, lot: pairConfig.lotDefault, result: 'Win', h4Structure: '', notes: '' },
   })
 
-  // Reset entry form defaults when switching sessions (pair may differ)
+  // Reset entry form + image when switching sessions
   useEffect(() => {
     if (editingTradeId) return
     const cfg = PAIR_CONFIG[(sessions.find((s) => s.id === activeId)?.pair ?? 'XAUUSD') as Pair]
     entryForm.reset({ direction: 'Long', entry: 0, stop: 0, target: 0, lot: cfg.lotDefault, result: 'Win', h4Structure: '', notes: '' })
+    setFormImage(null)
+    setFormAnalysis('')
   }, [activeId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Image handling ──
+  async function runCandleAnalysis(imageBase64: string) {
+    if (!settings.apiKey) return
+    setIsAnalyzing(true)
+    setFormAnalysis('')
+    try {
+      const result = await analyzeCandle(settings.apiKey, imageBase64)
+      setFormAnalysis(result)
+    } catch (err) {
+      setFormAnalysis(`Analysis failed: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setIsAnalyzing(false)
+    }
+  }
+
+  function loadFile(file: File) {
+    const reader = new FileReader()
+    reader.onload = (e) => {
+      const base64 = e.target?.result as string
+      setFormImage(base64)
+      setFormAnalysis('')
+      void runCandleAnalysis(base64)
+    }
+    reader.readAsDataURL(file)
+  }
+
+  // Keep ref in sync so paste listener never goes stale
+  loadFileRef.current = loadFile
+
+  // Paste listener when a session is active
+  useEffect(() => {
+    if (!activeSession) return
+    function handlePaste(e: ClipboardEvent) {
+      const target = e.target as HTMLElement
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return
+      const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith('image/'))
+      if (!item) return
+      const file = item.getAsFile()
+      if (file) loadFileRef.current?.(file)
+    }
+    document.addEventListener('paste', handlePaste)
+    return () => document.removeEventListener('paste', handlePaste)
+  }, [activeSession?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Session CRUD ──
   function createSession(values: SessionFormValues) {
@@ -271,38 +322,49 @@ export function BacktestPanel() {
   }
 
   // ── Trade CRUD ──
+  function getResetValues(p: Pair) {
+    return { direction: 'Long' as const, entry: 0, stop: 0, target: 0, lot: PAIR_CONFIG[p].lotDefault, result: 'Win' as const, h4Structure: '', notes: '' }
+  }
+
   function submitTrade(values: EntryFormValues) {
     if (!activeSession) return
     const sessionPair = activeSession.pair as Pair
     const pnl = calcPnl(values.entry, values.stop, values.target, values.lot, values.result, sessionPair)
-    const resetValues = { direction: 'Long' as const, entry: 0, stop: 0, target: 0, lot: PAIR_CONFIG[sessionPair].lotDefault, result: 'Win' as const, h4Structure: '', notes: '' }
+    const resetValues = getResetValues(sessionPair)
+    const imageBase64 = formImage
+    const candleAnalysis = formAnalysis
 
     if (editingTradeId) {
       setSessions((prev) =>
         prev.map((s) =>
           s.id !== activeSession.id ? s
-          : { ...s, trades: s.trades.map((t) => t.id !== editingTradeId ? t : { ...t, ...values, pnl }) }
+          : { ...s, trades: s.trades.map((t) => t.id !== editingTradeId ? t : { ...t, ...values, pnl, imageBase64, candleAnalysis }) }
         )
       )
       setEditingTradeId(null)
-      entryForm.reset(resetValues)
     } else {
-      const entry: BacktestEntry = { id: crypto.randomUUID(), ...values, pnl }
+      const entry: BacktestEntry = { id: crypto.randomUUID(), ...values, pnl, imageBase64, candleAnalysis }
       setSessions((prev) =>
         prev.map((s) => s.id !== activeSession.id ? s : { ...s, trades: [...s.trades, entry] })
       )
-      entryForm.reset(resetValues)
     }
+    entryForm.reset(resetValues)
+    setFormImage(null)
+    setFormAnalysis('')
   }
 
   function startEditTrade(trade: BacktestEntry) {
     setEditingTradeId(trade.id)
     entryForm.reset({ direction: trade.direction, entry: trade.entry, stop: trade.stop, target: trade.target, lot: trade.lot, result: trade.result, h4Structure: trade.h4Structure ?? '', notes: trade.notes })
+    setFormImage(trade.imageBase64 ?? null)
+    setFormAnalysis(trade.candleAnalysis ?? '')
   }
 
   function cancelEditTrade() {
     setEditingTradeId(null)
-    entryForm.reset({ direction: 'Long', entry: 0, stop: 0, target: 0, lot: pairConfig.lotDefault, result: 'Win', h4Structure: '', notes: '' })
+    entryForm.reset(getResetValues(pair))
+    setFormImage(null)
+    setFormAnalysis('')
   }
 
   function deleteTrade(tradeId: string) {
@@ -536,6 +598,7 @@ export function BacktestPanel() {
                       </FormItem>
                     )} />
                   </div>
+
                   <FormField control={entryForm.control} name="h4Structure" render={({ field }) => (
                     <FormItem>
                       <FormLabel>H4 Trend &amp; Structure</FormLabel>
@@ -550,6 +613,7 @@ export function BacktestPanel() {
                       </Select>
                     </FormItem>
                   )} />
+
                   <FormField control={entryForm.control} name="notes" render={({ field }) => (
                     <FormItem>
                       <FormLabel>Notes (optional)</FormLabel>
@@ -558,6 +622,73 @@ export function BacktestPanel() {
                       </FormControl>
                     </FormItem>
                   )} />
+
+                  {/* Candle screenshot drop zone */}
+                  <div>
+                    <p className="mb-1.5 text-sm font-medium leading-none">
+                      Candle screenshot
+                      {!settings.apiKey && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(add API key in Settings for auto-analysis)</span>}
+                    </p>
+                    <div
+                      className={`relative rounded-lg border-2 border-dashed transition-colors ${
+                        isDragOver ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/40'
+                      }`}
+                      onDragOver={(e) => { e.preventDefault(); setIsDragOver(true) }}
+                      onDragLeave={() => setIsDragOver(false)}
+                      onDrop={(e) => {
+                        e.preventDefault()
+                        setIsDragOver(false)
+                        const file = e.dataTransfer.files[0]
+                        if (file?.type.startsWith('image/')) loadFile(file)
+                      }}
+                    >
+                      {formImage ? (
+                        <div className="relative">
+                          <img src={formImage} alt="Candle pattern" className="h-44 w-full rounded-md object-cover" />
+                          {isAnalyzing && (
+                            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-md bg-black/60">
+                              <RefreshCw className="h-5 w-5 animate-spin text-white" />
+                              <span className="text-xs text-white">Analyzing pattern...</span>
+                            </div>
+                          )}
+                          <div className="absolute right-2 top-2 flex gap-1">
+                            {settings.apiKey && !isAnalyzing && (
+                              <button
+                                type="button"
+                                onClick={() => void runCandleAnalysis(formImage)}
+                                className="rounded bg-black/60 p-1.5 text-white hover:bg-black/80"
+                                title="Re-analyze"
+                              >
+                                <RefreshCw className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => { setFormImage(null); setFormAnalysis('') }}
+                              className="rounded bg-black/60 p-1.5 text-white hover:bg-black/80"
+                              title="Remove image"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center justify-center py-8 text-center">
+                          <ImagePlus className="mb-2 h-8 w-8 text-muted-foreground/60" />
+                          <p className="text-sm text-muted-foreground">Drag & drop a screenshot here</p>
+                          <p className="text-xs text-muted-foreground/70">or paste with ⌘V when not in a text field</p>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Analysis result */}
+                    {formAnalysis && !isAnalyzing && (
+                      <div className="mt-2 rounded-md border bg-muted/30 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground whitespace-pre-line">
+                        {formAnalysis}
+                      </div>
+                    )}
+                  </div>
+
                   {(previewPnl !== null || previewRR !== null) && (
                     <div className="flex items-center gap-4 rounded-md border px-3 py-2 text-sm bg-muted/30">
                       {previewRR !== null && (
@@ -570,6 +701,7 @@ export function BacktestPanel() {
                       )}
                     </div>
                   )}
+
                   <Button type="submit" className="w-full">
                     {editingTradeId ? 'Save changes' : 'Add trade'}
                   </Button>
@@ -589,52 +721,70 @@ export function BacktestPanel() {
                     const margin = calcMargin(t.entry, t.lot, activeSession.leverage, pair)
                     const isEditing = editingTradeId === t.id
                     return (
-                      <div key={t.id} className={`flex items-start justify-between gap-2 px-4 py-3 ${isEditing ? 'bg-muted/40' : ''}`}>
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                            t.result === 'Win' ? 'bg-green-100 text-green-700' :
-                            t.result === 'Loss' ? 'bg-red-100 text-red-600' :
-                            'bg-muted text-muted-foreground'
-                          }`}>
-                            {t.result === 'Win' ? 'W' : t.result === 'Loss' ? 'L' : 'B'}
-                          </span>
-                          <div className="text-sm min-w-0">
-                            <span className={`font-medium ${t.direction === 'Long' ? 'text-green-600' : 'text-red-500'}`}>
-                              {t.direction}
+                      <div key={t.id} className={`px-4 py-3 ${isEditing ? 'bg-muted/40' : ''}`}>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2 min-w-0">
+                            <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                              t.result === 'Win' ? 'bg-green-100 text-green-700' :
+                              t.result === 'Loss' ? 'bg-red-100 text-red-600' :
+                              'bg-muted text-muted-foreground'
+                            }`}>
+                              {t.result === 'Win' ? 'W' : t.result === 'Loss' ? 'L' : 'B'}
                             </span>
-                            <span className="ml-2 text-muted-foreground">
-                              {t.entry} → SL {t.stop} / TP {t.target}
+                            <div className="text-sm min-w-0">
+                              <span className={`font-medium ${t.direction === 'Long' ? 'text-green-600' : 'text-red-500'}`}>
+                                {t.direction}
+                              </span>
+                              <span className="ml-2 text-muted-foreground">
+                                {t.entry} → SL {t.stop} / TP {t.target}
+                              </span>
+                              <span className="ml-2 text-xs text-muted-foreground">R:R 1:{rr.toFixed(2)}</span>
+                              <span className="ml-2 text-xs text-muted-foreground">· Lot {t.lot} · ~${margin.toFixed(0)} margin</span>
+                              {t.h4Structure && t.h4Structure !== 'none' && (
+                                <span className={`ml-2 rounded px-1.5 py-0.5 text-xs font-medium ${
+                                  t.h4Structure === 'Bullish' ? 'bg-green-100 text-green-700' :
+                                  t.h4Structure === 'Bearish' ? 'bg-red-100 text-red-600' :
+                                  'bg-yellow-100 text-yellow-700'
+                                }`}>H4 {t.h4Structure}</span>
+                              )}
+                              {t.notes && <p className="mt-0.5 text-xs text-muted-foreground">{t.notes}</p>}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className={`text-sm font-semibold ${t.pnl >= 0 ? 'text-green-600' : 'text-red-500'}`}>
+                              {t.pnl >= 0 ? '+' : ''}${t.pnl.toFixed(2)}
                             </span>
-                            <span className="ml-2 text-xs text-muted-foreground">R:R 1:{rr.toFixed(2)}</span>
-                            <span className="ml-2 text-xs text-muted-foreground">· Lot {t.lot} · ~${margin.toFixed(0)} margin</span>
-                            {t.h4Structure && t.h4Structure !== 'none' && (
-                              <span className={`ml-2 rounded px-1.5 py-0.5 text-xs font-medium ${
-                                t.h4Structure === 'Bullish' ? 'bg-green-100 text-green-700' :
-                                t.h4Structure === 'Bearish' ? 'bg-red-100 text-red-600' :
-                                'bg-yellow-100 text-yellow-700'
-                              }`}>H4 {t.h4Structure}</span>
-                            )}
-                            {t.notes && <p className="mt-0.5 text-xs text-muted-foreground">{t.notes}</p>}
+                            <button
+                              onClick={() => isEditing ? cancelEditTrade() : startEditTrade(t)}
+                              className={`rounded p-1 ${isEditing ? 'text-primary' : 'text-muted-foreground hover:text-primary'}`}
+                              title={isEditing ? 'Cancel edit' : 'Edit trade'}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={() => deleteTrade(t.id)}
+                              className="rounded p-1 text-muted-foreground hover:text-destructive"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <span className={`text-sm font-semibold ${t.pnl >= 0 ? 'text-green-600' : 'text-red-500'}`}>
-                            {t.pnl >= 0 ? '+' : ''}${t.pnl.toFixed(2)}
-                          </span>
-                          <button
-                            onClick={() => isEditing ? cancelEditTrade() : startEditTrade(t)}
-                            className={`rounded p-1 ${isEditing ? 'text-primary' : 'text-muted-foreground hover:text-primary'}`}
-                            title={isEditing ? 'Cancel edit' : 'Edit trade'}
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            onClick={() => deleteTrade(t.id)}
-                            className="rounded p-1 text-muted-foreground hover:text-destructive"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+
+                        {/* Candle image + analysis */}
+                        {t.imageBase64 && (
+                          <div className="mt-2 ml-8">
+                            <img
+                              src={t.imageBase64}
+                              alt="Candle pattern"
+                              className="h-32 w-full rounded-md object-cover"
+                            />
+                            {t.candleAnalysis && (
+                              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground whitespace-pre-line">
+                                {t.candleAnalysis}
+                              </p>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )
                   })}

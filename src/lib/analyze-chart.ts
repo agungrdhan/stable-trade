@@ -1,3 +1,53 @@
+export async function analyzeCandle(apiKey: string, imageBase64: string): Promise<string> {
+  const match = imageBase64.match(/^data:([^;]+);base64,(.+)$/)
+  if (!match) throw new Error('Invalid image format')
+  const [, mediaType, base64Data] = match
+
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 512,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64Data } },
+          {
+            type: 'text',
+            text: `You are a professional trading analyst. Analyze the candlestick pattern visible in this chart.
+
+Respond in exactly this plain-text structure (no markdown, no asterisks):
+
+Pattern: [name of the pattern(s)]
+When it appears: [market context or trend position where this pattern typically forms]
+Why it forms: [market psychology and order flow behind the pattern]
+Expected behavior: [what price action typically follows — include direction and any readable price levels]
+
+Rules:
+- Quote price levels visible on the chart whenever possible
+- Keep each section to 1–2 sentences
+- Be specific and direct — no vague statements`,
+          },
+        ],
+      }],
+    }),
+  })
+
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}))
+    throw new Error((err as { error?: { message?: string } })?.error?.message ?? `API error ${response.status}`)
+  }
+
+  const data = await response.json()
+  return (data.content?.[0]?.text ?? '') as string
+}
+
 export interface ChartAnalysisItem {
   index: number
   met: boolean
