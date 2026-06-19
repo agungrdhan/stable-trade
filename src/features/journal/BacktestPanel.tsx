@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form'
 import type { Control } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { PlusCircle, Trash2, Pencil, X, ImagePlus, RefreshCw } from 'lucide-react'
+import { PlusCircle, Trash2, Pencil, X, ImagePlus, RefreshCw, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -683,8 +683,14 @@ export function BacktestPanel() {
 
                     {/* Analysis result */}
                     {formAnalysis && !isAnalyzing && (
-                      <div className="mt-2 rounded-md border bg-muted/30 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground whitespace-pre-line">
-                        {formAnalysis}
+                      <div className="mt-2 rounded-md border border-violet-200 bg-violet-50 px-3 py-2.5 dark:border-violet-800 dark:bg-violet-950/40">
+                        <div className="mb-1.5 flex items-center gap-1">
+                          <Sparkles className="h-3 w-3 text-violet-500" />
+                          <span className="text-xs font-semibold text-violet-600 dark:text-violet-400">AI Analysis</span>
+                        </div>
+                        <p className="text-xs leading-relaxed text-violet-900 whitespace-pre-line dark:text-violet-300">
+                          {formAnalysis}
+                        </p>
                       </div>
                     )}
                   </div>
@@ -747,7 +753,7 @@ export function BacktestPanel() {
                                   'bg-yellow-100 text-yellow-700'
                                 }`}>H4 {t.h4Structure}</span>
                               )}
-                              {t.notes && <p className="mt-0.5 text-xs text-muted-foreground">{t.notes}</p>}
+                              {t.notes && <p className="mt-0.5 text-xs text-muted-foreground whitespace-pre-line">{t.notes}</p>}
                             </div>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
@@ -779,9 +785,15 @@ export function BacktestPanel() {
                               className="h-32 w-full rounded-md object-cover"
                             />
                             {t.candleAnalysis && (
-                              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground whitespace-pre-line">
-                                {t.candleAnalysis}
-                              </p>
+                              <div className="mt-2 rounded-md border border-violet-200 bg-violet-50 px-3 py-2.5 dark:border-violet-800 dark:bg-violet-950/40">
+                                <div className="mb-1.5 flex items-center gap-1">
+                                  <Sparkles className="h-3 w-3 text-violet-500" />
+                                  <span className="text-xs font-semibold text-violet-600 dark:text-violet-400">AI Analysis</span>
+                                </div>
+                                <p className="text-xs leading-relaxed text-violet-900 whitespace-pre-line dark:text-violet-300">
+                                  {t.candleAnalysis}
+                                </p>
+                              </div>
                             )}
                           </div>
                         )}
