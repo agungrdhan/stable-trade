@@ -644,7 +644,7 @@ export function BacktestPanel() {
                     >
                       {formImage ? (
                         <div className="relative">
-                          <img src={formImage} alt="Candle pattern" className="h-44 w-full rounded-md object-cover" />
+                          <img src={formImage} alt="Candle pattern" className="h-44 w-full rounded-md object-contain bg-gray-900" />
                           {isAnalyzing && (
                             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-md bg-black/60">
                               <RefreshCw className="h-5 w-5 animate-spin text-white" />
@@ -782,7 +782,7 @@ export function BacktestPanel() {
                             <img
                               src={t.imageBase64}
                               alt="Candle pattern"
-                              className="h-32 w-full rounded-md object-cover"
+                              className="h-32 w-full rounded-md object-contain bg-gray-900"
                             />
                             {t.candleAnalysis && (
                               <div className="mt-2 rounded-md border border-violet-200 bg-violet-50 px-3 py-2.5 dark:border-violet-800 dark:bg-violet-950/40">
