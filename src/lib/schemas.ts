@@ -68,6 +68,7 @@ export const backtestEntrySchema = z.object({
   pnl: z.number(),
   h4Structure: z.string().default(''),
   notes: z.string(),
+  closePrice: z.number().nullable().default(null),
   imageBase64: z.string().nullable().default(null),
   candleAnalysis: z.string().default(''),
 })

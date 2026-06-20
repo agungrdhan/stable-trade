@@ -33,12 +33,20 @@ const LEVERAGE_OPTIONS = [
 ]
 
 // ─── P&L + margin ──────────────────────────────────────────────────────────────
+// When closePrice is provided it is used as the actual exit — direction-aware and exact.
+// Without closePrice we fall back to estimating from result + target/stop levels.
 function calcPnl(
   entry: number, stop: number, target: number,
   lot: number, result: 'Win' | 'Loss' | 'BE', pair: Pair,
+  direction?: 'Long' | 'Short',
+  closePrice?: number | null,
 ): number {
-  if (result === 'BE') return 0
   const { contractSize } = PAIR_CONFIG[pair]
+  if (closePrice != null && closePrice > 0 && direction != null) {
+    const dist = direction === 'Long' ? closePrice - entry : entry - closePrice
+    return Math.round(dist * lot * contractSize * 100) / 100
+  }
+  if (result === 'BE') return 0
   const dist = result === 'Win' ? Math.abs(target - entry) : Math.abs(stop - entry)
   return Math.round((result === 'Win' ? 1 : -1) * dist * lot * contractSize * 100) / 100
 }
@@ -104,6 +112,15 @@ function parseLocaleNum(v: unknown): number {
 }
 const coerceNum = z.preprocess(parseLocaleNum, z.number().positive())
 
+const coerceOptionalNum = z.preprocess(
+  (v) => {
+    if (v === '' || v === null || v === undefined) return null
+    const n = typeof v === 'number' ? v : parseLocaleNum(v)
+    return isNaN(n) || n <= 0 ? null : n
+  },
+  z.number().positive().nullable(),
+)
+
 const entrySchema = z.object({
   direction: z.enum(['Long', 'Short']),
   entry: coerceNum,
@@ -111,6 +128,7 @@ const entrySchema = z.object({
   target: coerceNum,
   lot: coerceNum,
   result: z.enum(['Win', 'Loss', 'BE']),
+  closePrice: coerceOptionalNum,
   h4Structure: z.string(),
   notes: z.string(),
 })
@@ -219,14 +237,14 @@ export function BacktestPanel() {
   })
   const entryForm = useForm<EntryFormValues>({
     resolver: zodResolver(entrySchema) as never,
-    defaultValues: { direction: 'Long', entry: 0, stop: 0, target: 0, lot: pairConfig.lotDefault, result: 'Win', h4Structure: '', notes: '' },
+    defaultValues: { direction: 'Long', entry: 0, stop: 0, target: 0, lot: pairConfig.lotDefault, result: 'Win', closePrice: null, h4Structure: '', notes: '' },
   })
 
   // Reset entry form + image when switching sessions
   useEffect(() => {
     if (editingTradeId) return
     const cfg = PAIR_CONFIG[(sessions.find((s) => s.id === activeId)?.pair ?? 'XAUUSD') as Pair]
-    entryForm.reset({ direction: 'Long', entry: 0, stop: 0, target: 0, lot: cfg.lotDefault, result: 'Win', h4Structure: '', notes: '' })
+    entryForm.reset({ direction: 'Long', entry: 0, stop: 0, target: 0, lot: cfg.lotDefault, result: 'Win', closePrice: null, h4Structure: '', notes: '' })
     setFormImage(null)
     setFormAnalysis('')
   }, [activeId]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -323,13 +341,13 @@ export function BacktestPanel() {
 
   // ── Trade CRUD ──
   function getResetValues(p: Pair) {
-    return { direction: 'Long' as const, entry: 0, stop: 0, target: 0, lot: PAIR_CONFIG[p].lotDefault, result: 'Win' as const, h4Structure: '', notes: '' }
+    return { direction: 'Long' as const, entry: 0, stop: 0, target: 0, lot: PAIR_CONFIG[p].lotDefault, result: 'Win' as const, closePrice: null as null, h4Structure: '', notes: '' }
   }
 
   function submitTrade(values: EntryFormValues) {
     if (!activeSession) return
     const sessionPair = activeSession.pair as Pair
-    const pnl = calcPnl(values.entry, values.stop, values.target, values.lot, values.result, sessionPair)
+    const pnl = calcPnl(values.entry, values.stop, values.target, values.lot, values.result, sessionPair, values.direction, values.closePrice)
     const resetValues = getResetValues(sessionPair)
     const imageBase64 = formImage
     const candleAnalysis = formAnalysis
@@ -355,7 +373,7 @@ export function BacktestPanel() {
 
   function startEditTrade(trade: BacktestEntry) {
     setEditingTradeId(trade.id)
-    entryForm.reset({ direction: trade.direction, entry: trade.entry, stop: trade.stop, target: trade.target, lot: trade.lot, result: trade.result, h4Structure: trade.h4Structure ?? '', notes: trade.notes })
+    entryForm.reset({ direction: trade.direction, entry: trade.entry, stop: trade.stop, target: trade.target, lot: trade.lot, result: trade.result, closePrice: trade.closePrice ?? null, h4Structure: trade.h4Structure ?? '', notes: trade.notes })
     setFormImage(trade.imageBase64 ?? null)
     setFormAnalysis(trade.candleAnalysis ?? '')
   }
@@ -380,13 +398,15 @@ export function BacktestPanel() {
     : null
 
   // Live P&L preview
+  const wDirection = entryForm.watch('direction')
   const wEntry = entryForm.watch('entry')
   const wStop  = entryForm.watch('stop')
   const wTarget = entryForm.watch('target')
   const wLot   = entryForm.watch('lot')
   const wResult = entryForm.watch('result')
+  const wClosePrice = entryForm.watch('closePrice')
   const previewPnl = (wEntry > 0 && wStop > 0 && wTarget > 0 && wLot > 0)
-    ? calcPnl(wEntry, wStop, wTarget, wLot, wResult, pair)
+    ? calcPnl(wEntry, wStop, wTarget, wLot, wResult, pair, wDirection, wClosePrice)
     : null
   const previewRR = (wEntry > 0 && wStop > 0 && wTarget > 0)
     ? (() => { const risk = Math.abs(wStop - wEntry); return risk > 0 ? Math.abs(wTarget - wEntry) / risk : null })()
@@ -597,6 +617,25 @@ export function BacktestPanel() {
                         </Select>
                       </FormItem>
                     )} />
+                    <FormField control={entryForm.control} name="closePrice" render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          Close price
+                          <span className="ml-1 font-normal text-muted-foreground">(optional)</span>
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            type="number"
+                            step={pairConfig.priceStep}
+                            placeholder={`e.g. ${pairConfig.pricePlaceholder}`}
+                            {...field}
+                            value={field.value ?? ''}
+                            onChange={(e) => field.onChange(e.target.value === '' ? null : e.target.value)}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )} />
                   </div>
 
                   <FormField control={entryForm.control} name="h4Structure" render={({ field }) => (
@@ -702,8 +741,11 @@ export function BacktestPanel() {
                       )}
                       {previewPnl !== null && (
                         <span className={`font-semibold ${previewPnl >= 0 ? 'text-green-600' : 'text-red-500'}`}>
-                          Est. P&amp;L {previewPnl >= 0 ? '+' : ''}${previewPnl.toFixed(2)}
+                          {wClosePrice ? 'P&L' : 'Est. P&L'} {previewPnl >= 0 ? '+' : ''}${previewPnl.toFixed(2)}
                         </span>
+                      )}
+                      {wClosePrice && (
+                        <span className="text-xs text-muted-foreground">based on close @ {wClosePrice}</span>
                       )}
                     </div>
                   )}
@@ -743,6 +785,9 @@ export function BacktestPanel() {
                               </span>
                               <span className="ml-2 text-muted-foreground">
                                 {t.entry} → SL {t.stop} / TP {t.target}
+                                {t.closePrice != null && (
+                                  <span className="ml-1 font-medium text-foreground">· closed @ {t.closePrice}</span>
+                                )}
                               </span>
                               <span className="ml-2 text-xs text-muted-foreground">R:R 1:{rr.toFixed(2)}</span>
                               <span className="ml-2 text-xs text-muted-foreground">· Lot {t.lot} · ~${margin.toFixed(0)} margin</span>
